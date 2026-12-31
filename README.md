@@ -6,15 +6,19 @@
 |---|---|
 | [itda-docs](plugins/itda-docs/README.md) | 마크다운 파일을 itda-docs 뷰어로 연다 |
 
-## 쓰기
+## 설치
+
+```sh
+tern plugin install github.com/itda-work/tern-plugins/plugins/itda-docs
+```
+
+이 저장소를 받아 고치면서 쓸 때는 원본 폴더를 연결한다.
 
 ```sh
 just link itda-docs      # 이 저장소의 원본을 지금 쓰는 Tern 에 연결
 just status              # 로드 상태
 just unlink itda-docs    # 되돌리기
 ```
-
-원격 저장소에 올린 뒤에는 `tern plugin install github.com/OWNER/REPO/plugins/<id>` 로도 설치한다.
 
 ## 개발
 
@@ -27,3 +31,7 @@ just test my-plugin                # 하나만
 
 - [docs/tern-plugin-system.md](docs/tern-plugin-system.md) — Tern 플러그인 구조 요약
 - [docs/markdown-viewer.md](docs/markdown-viewer.md) — 마크다운 기본 뷰어 검토 결과
+
+## 라이선스
+
+[MIT](LICENSE)
