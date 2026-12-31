@@ -16,6 +16,7 @@ const (
 	codeTLS         = 105
 	// 16384~32767 은 중계 구현마다 뜻을 정하는 구간이다.
 	codeCertChanged = 16384
+	codeCertUnknown = 16385
 )
 
 type cleanPathErr struct {

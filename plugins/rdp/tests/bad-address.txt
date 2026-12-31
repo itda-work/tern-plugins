@@ -8,5 +8,6 @@ type "--help me"
 picker enter
 wait 800
 shot bad
-run "ps -axo command | grep -c \"[s]tub-relay.sh --target .*help\" | sed s/^/relays:/"
+# 동시에 도는 다른 시험의 것은 빼고, 이 Tern 이 띄운 것만 센다.
+run "ps -axwwo ppid,command | grep -c \"^ *$PPID .*[s]tub-relay.sh --target \" | sed s/^/relays:/"
 expect "relays:0"

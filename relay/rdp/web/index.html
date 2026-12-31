@@ -10,6 +10,14 @@
   <label>비밀번호 <input id="password" type="password"></label>
   <button id="connect" disabled>연결</button>
   <p id="message" role="alert"></p>
+  <div id="cert" role="alert" hidden>
+    <strong>처음 연결하는 PC 입니다</strong>
+    <p>비밀번호는 아직 보내지 않았습니다. 이 PC 가 맞으면 믿고 연결하세요. 다음부터는 인증서가 바뀔 때만 막습니다.</p>
+    <p>인증서 지문(SHA-256)</p>
+    <code id="fingerprint"></code>
+    <button type="button" id="trust">믿고 연결</button>
+    <button type="button" id="distrust">취소</button>
+  </div>
 </form>
 <div id="session" hidden>
   <div id="bar">
