@@ -1,0 +1,20 @@
+# 단축키로 열어 여러 줄을 적고 복사하면, 창이 닫히고 터미널에 붙여 넣을 수 있다.
+size 1000 700
+ready
+# 뒤의 글자가 비치지 않는지 shot 으로 본다.
+run "yes 뒤에있는글자XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX | head -60"
+key Control+Alt+m
+wait 400
+type "첫 줄"
+key Enter
+commit "둘째 줄"
+wait 300
+shot dialog
+click ".plugin-mount button.primary"
+wait 400
+shot copied
+key Meta+v
+wait 400
+expect "첫 줄"
+expect "둘째 줄"
+shot pasted

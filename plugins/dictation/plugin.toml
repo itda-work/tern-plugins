@@ -1,0 +1,11 @@
+schema = 1
+id = "dictation"
+name = "받아쓰기"
+version = "0.3.1"
+description = "대화상자에서 받아쓴 글을 클립보드에 복사합니다."
+icon = "mic"
+window = "window.luau"
+
+[ui.main]
+entry = "ui.luau"
+styles = ["ui.css"]

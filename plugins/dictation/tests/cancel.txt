@@ -1,0 +1,29 @@
+# 취소와 Escape 는 복사하지 않고 닫는다. 다시 열면 비어 있고, 빈 글은 복사하지 않는다.
+size 1000 700
+ready
+key Control+Alt+m
+wait 400
+type "버릴 글"
+click ".plugin-mount button:first-child"
+wait 400
+type "echo 1"
+expect "echo 1"
+expect-gone "버릴 글"
+key Control+Alt+m
+wait 400
+type "또 버릴 글"
+key Escape
+wait 400
+type "2"
+expect "echo 12"
+key Control+Alt+m
+wait 400
+click ".plugin-mount button.primary"
+wait 300
+expect-node ".plugin-mount textarea"
+shot empty
+type "키로 복사"
+key Meta+Enter
+wait 400
+key Meta+v
+expect "echo 12키로 복사"
