@@ -29,6 +29,7 @@ type relay struct {
 
 	pages  fs.FS
 	onCert func(sum string)
+	onQuit func()
 
 	mu     sync.Mutex
 	tokens map[string]time.Time
@@ -48,7 +49,7 @@ func newRelay(target, host, pin string, pages fs.FS) *relay {
 	return &relay{
 		target: target, host: host, origin: "http://" + host,
 		key: secret(), pin: pin, pages: pages, tokens: map[string]time.Time{}, seen: time.Now(),
-		onCert: func(string) {},
+		onCert: func(string) {}, onQuit: func() {},
 	}
 }
 
@@ -80,7 +81,22 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /trust", r.trustCert)
 	mux.HandleFunc("GET /rdp", r.serveRDP)
 	// 열려 있는 페이지가 가끔 불러 중계가 스스로 끝나지 않게 한다.
-	mux.HandleFunc("GET /alive", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	// 열쇠를 함께 보내면 그 열쇠의 중계가 맞는지도 답한다.
+	mux.HandleFunc("GET /alive", func(w http.ResponseWriter, q *http.Request) {
+		if q.Header.Get("X-Relay-Key") != "" && !r.hasKey(q) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /quit", func(w http.ResponseWriter, q *http.Request) {
+		if !r.authorized(q) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		go r.onQuit()
+	})
 	mux.Handle("GET /", http.FileServerFS(r.pages))
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		// 다른 이름으로 127.0.0.1 을 가리키는 페이지(DNS rebinding)를 막는다. 다른 기기의 Tern 은
@@ -104,7 +120,11 @@ func (r *relay) handler() http.Handler {
 }
 
 func (r *relay) authorized(q *http.Request) bool {
-	return sameOrigin(q) && subtle.ConstantTimeCompare([]byte(q.Header.Get("X-Relay-Key")), []byte(r.key)) == 1
+	return sameOrigin(q) && r.hasKey(q)
+}
+
+func (r *relay) hasKey(q *http.Request) bool {
+	return subtle.ConstantTimeCompare([]byte(q.Header.Get("X-Relay-Key")), []byte(r.key)) == 1
 }
 
 // 페이지 열쇠를 접속 한 번에만 쓰는 토큰으로 바꾼다.
