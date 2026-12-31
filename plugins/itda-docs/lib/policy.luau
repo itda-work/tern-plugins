@@ -27,4 +27,13 @@ function policy.claims(req: OpenRequest): boolean
 		and req.how ~= "replace"
 end
 
+-- shown 이 서버 주소 url(…/s/<토큰>)의 화면인가. 뷰어 안에서 옮겨 간 하위 주소도 같은 문서다.
+function policy.same_document(url: string, shown: string): boolean
+	if string.sub(shown, 1, #url) ~= url then
+		return false
+	end
+	local rest = string.sub(shown, #url + 1, #url + 1)
+	return rest == "" or rest == "/" or rest == "#" or rest == "?"
+end
+
 return policy

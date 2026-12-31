@@ -1,59 +1,19 @@
 --!strict
--- 마크다운 열기를 itda-docs 뷰어(브라우저 블록)로 돌린다.
+-- 마크다운 열기를 itda-docs 뷰어(브라우저 블록)로 돌린다. 서버는 문서가 있는 기계의 호스트 쪽(host.luau)이 띄운다.
+-- iPad 의 Tern 에서도 이 파일이 돈다. 거기서는 프로세스와 cx.browser 를 쓸 수 없다.
 
 local policy = require("./lib/policy")
-local server = require("./lib/server")
 
--- itda-docs 의 serve 는 포트 47800~47810 만 쓴다. 앱의 공유 기능이 쓸 자리를 남긴다.
-local MAX_SERVERS = 6
+type Document = { path: string, host: number }
 
--- 다른 창에서 닫은 블록은 이 창의 pane_closed 로 오지 않을 수 있어 주기적으로 확인한다.
-local SWEEP_MS = 30000
+local IOS = tern.runtime.os == "ios"
 
-local servers: { [string]: server.Server } = {}
+-- 이 창에서 연 뷰어의 주소와 문서.
+local documents: { [string]: Document } = {}
+local opening: { [string]: boolean } = {}
 
 local function enabled(): boolean
 	return tern.kv.get("enabled") ~= false
-end
-
-local function count(): number
-	local n = 0
-	for _ in servers do
-		n += 1
-	end
-	return n
-end
-
-local function drop(path: string)
-	local s = servers[path]
-	if s then
-		servers[path] = nil
-		server.stop(s)
-	end
-end
-
-local sweeping = false
-
-local function watch_blocks()
-	if sweeping or next(servers) == nil then
-		return
-	end
-	sweeping = true
-	tern.timer(SWEEP_MS, function(cx: WindowCx?)
-		sweeping = false
-		if cx then
-			for path, s in table.clone(servers) do
-				if s.pane then
-					-- 블록을 옮기는 순간에 끝내지 않도록 두 번 연달아 없을 때만 정리한다.
-					s.missed = if cx.session:pane(s.pane) then 0 else s.missed + 1
-					if s.missed >= 2 then
-						drop(path)
-					end
-				end
-			end
-		end
-		watch_blocks()
-	end)
 end
 
 local function fall_back(cx: WindowCx, path: string, how: How, why: string)
@@ -62,14 +22,32 @@ local function fall_back(cx: WindowCx, path: string, how: How, why: string)
 	cx:open(path, how)
 end
 
-local function show(cx: WindowCx, s: server.Server, url: string, owner: number?, how: How)
-	local target = owner
-	if not target or not cx.session:pane(target) then
-		target = cx.session:focused()
+local function pane_showing(cx: WindowCx, url: string): number?
+	for _, info in cx.session:panes() do
+		if info.url and policy.same_document(url, info.url) then
+			return info.pane
+		end
 	end
+	return nil
+end
+
+local function show(cx: WindowCx, doc: Document, url: string, owner: number?, how: How)
+	documents[url] = doc
+	local shown = pane_showing(cx, url)
+	if shown then
+		cx.layout:focus(shown)
+		return
+	end
+	if owner and cx.session:pane(owner) and cx.session:focused() ~= owner then
+		cx.layout:focus(owner)
+	end
+	if IOS then
+		cx:open(url)
+		return
+	end
+	local target = cx.session:focused()
 	if not target then
-		drop(s.path)
-		fall_back(cx, s.path, how, "옆에 열 블록이 없습니다")
+		fall_back(cx, doc.path, how, "옆에 열 블록이 없습니다")
 		return
 	end
 	cx.browser
@@ -81,132 +59,117 @@ local function show(cx: WindowCx, s: server.Server, url: string, owner: number?,
 			profile = tern.json.null,
 		})
 		:next(function(result: BrowserResult?, err: any, next_cx: WindowCx?)
-			local block = if result and result.ok then result.ok.block else nil
-			if type(block) ~= "number" then
-				drop(s.path)
-				local why = if result and result.error then result.error.message else tostring(err)
-				if next_cx then
-					fall_back(next_cx, s.path, how, why)
-				end
+			if not next_cx then
 				return
 			end
-			s.pane = block
-			if next_cx then
-				-- 자동화 대상이 아니라 사용자의 블록으로 돌려준다.
-				next_cx.browser:call({ op = "release", block = block })
-				if how == "tab" then
-					next_cx.layout:move_to_new_tab(block)
-				end
+			local block = if result and result.ok then result.ok.block else nil
+			if type(block) ~= "number" then
+				local why = if result and result.error then result.error.message else tostring(err)
+				fall_back(next_cx, doc.path, how, why)
+				return
+			end
+			documents[url] = doc
+			-- 자동화 대상이 아니라 사용자의 블록으로 돌려준다.
+			next_cx.browser:call({ op = "release", block = block })
+			if how == "tab" then
+				next_cx.layout:move_to_new_tab(block)
 			end
 		end)
 end
 
--- 맡았으면 true. false 면 부른 쪽이 Tern 의 기본 열기로 넘긴다.
-local function open_viewer(cx: WindowCx, path: string, how: How): boolean
-	local running = servers[path]
-	if running then
-		if running.pane and cx.session:pane(running.pane) then
-			cx.layout:focus(running.pane)
-			return true
-		elseif not running.pane then
-			return true -- 아직 시작하는 중이다
-		end
-		drop(path)
+local function open_viewer(cx: WindowCx, doc: Document, how: How)
+	local key = doc.host .. ":" .. doc.path
+	if opening[key] then
+		return
 	end
-
-	local bin = server.binary()
-	if not bin then
-		return false
-	end
-	if count() >= MAX_SERVERS then
-		cx:toast("info", "itda-docs 뷰어는 " .. MAX_SERVERS .. "개까지 엽니다", "Tern 편집기로 엽니다")
-		return false
-	end
-
+	opening[key] = true
 	local owner = cx.session:focused()
-	local s: server.Server
-	s = server.start(bin, path, function(url, err, ready_cx)
-		if not ready_cx then
-			drop(path)
-		elseif url then
-			show(ready_cx, s, url, owner, how)
-		else
-			servers[path] = nil
-			fall_back(ready_cx, path, how, err or "알 수 없는 오류")
-		end
-	end, function()
-		if servers[path] == s then
-			servers[path] = nil
-		end
-	end)
-	servers[path] = s
-	watch_blocks()
-	return true
+	cx.hosts
+		:send(doc.host, { op = "open", path = doc.path }, { timeout_ms = 12000 })
+		:next(function(answer: any, err: any, next_cx: WindowCx?)
+			opening[key] = nil
+			if not next_cx then
+				return
+			end
+			if type(answer) == "table" and type(answer.url) == "string" then
+				show(next_cx, doc, answer.url, owner, how)
+			else
+				local why = if type(answer) == "table" and answer.error then answer.error else err
+				fall_back(next_cx, doc.path, how, tostring(why))
+			end
+		end)
 end
 
-local function is_local(cx: WindowCx, host: string): boolean
-	for _, h in cx.hosts:list() do
-		if h.kind == "local" then
-			return h.name == host
+local function host_named(cx: WindowCx, name: string): ManagedHost?
+	for _, host in cx.hosts:list() do
+		if host.name == name and host.state == "connected" then
+			return host
 		end
 	end
-	return false
+	return nil
 end
 
 tern.route.open(function(req, cx)
-	if not policy.claims(req) or not enabled() or not is_local(cx, req.host) then
+	if not policy.claims(req) or not enabled() then
 		return nil
 	end
-	if open_viewer(cx, req.path, req.how) then
-		return { handled = true }
+	local host = host_named(cx, req.host)
+	-- iPad 안의 파일에는 서버를 띄울 호스트가 없다.
+	if not host or (IOS and host.kind == "local") then
+		return nil
 	end
-	return nil
+	open_viewer(cx, { path = req.path, host = host.id }, req.how)
+	return { handled = true }
 end)
 
-tern.on("pane_closed", function(ev)
-	for path, s in servers do
-		if s.pane == ev.pane then
-			drop(path)
-			return
+-- 이 창에서 사라진 문서를 알린다. 다른 창에 떠 있을 수 있으므로 끝낼지는 호스트가 정한다.
+tern.on("pane_closed", function(_ev: PaneLifecycleEvent, cx: WindowCx)
+	local gone: { [number]: { string } } = {}
+	for url, doc in table.clone(documents) do
+		if not pane_showing(cx, url) then
+			documents[url] = nil
+			local paths = gone[doc.host] or {}
+			table.insert(paths, doc.path)
+			gone[doc.host] = paths
 		end
 	end
-end)
-
-tern.on("unload", function()
-	for path in table.clone(servers) do
-		drop(path)
+	for host, paths in gone do
+		cx.hosts:send(host, { op = "closed", paths = paths })
 	end
 end)
 
--- 포커스된 블록이 보여 주는 마크다운의 경로.
-local function focused_document(cx: WindowCx): string?
+-- 포커스된 블록이 보여 주는 마크다운.
+local function focused_document(cx: WindowCx): Document?
 	local pane = cx.session:focused()
-	if not pane then
+	local info = if pane then cx.session:pane(pane) else nil
+	if not info then
 		return nil
 	end
-	for path, s in servers do
-		if s.pane == pane then
-			return path
+	if info.url then
+		for url, doc in documents do
+			if policy.same_document(url, info.url) then
+				return doc
+			end
 		end
-	end
-	local info = cx.session:pane(pane)
-	if info and info.kind == "file" and info.path and policy.is_markdown(info.path) then
-		return info.path
+	elseif info.kind == "file" and info.path and policy.is_markdown(info.path) then
+		return { path = info.path, host = cx.hosts:current().id }
 	end
 	return nil
+end
+
+local function has_document(cx: WindowCx): boolean
+	return focused_document(cx) ~= nil
 end
 
 tern.command({
 	id = "view",
 	title = "itda-docs 뷰어로 보기",
 	icon = "file",
-	available = function(cx)
-		return focused_document(cx) ~= nil
-	end,
+	available = has_document,
 	run = function(cx)
-		local path = focused_document(cx)
-		if path and not open_viewer(cx, path, "beside") then
-			cx:toast("error", "itda-docs 뷰어를 열 수 없습니다", "itda-docs.app 이 있는지 확인하세요")
+		local doc = focused_document(cx)
+		if doc then
+			open_viewer(cx, doc, "beside")
 		end
 	end,
 })
@@ -215,13 +178,11 @@ tern.command({
 	id = "source",
 	title = "Tern 편집기로 원문 열기",
 	icon = "file",
-	available = function(cx)
-		return focused_document(cx) ~= nil
-	end,
+	available = has_document,
 	run = function(cx)
-		local path = focused_document(cx)
-		if path then
-			cx:open(path, "beside")
+		local doc = focused_document(cx)
+		if doc then
+			cx:open(doc.path, "beside")
 		end
 	end,
 })
@@ -230,18 +191,21 @@ tern.command({
 	id = "app",
 	title = "itda-docs 앱에서 열기",
 	icon = "file",
+	-- 다른 기기에서 누르면 그 자리에 없는 화면에 창이 뜬다.
 	available = function(cx)
-		return focused_document(cx) ~= nil
+		return not IOS and cx.hosts:current().kind == "local" and has_document(cx)
 	end,
 	run = function(cx)
-		local path, bin = focused_document(cx), server.binary()
-		if not path then
-			return
-		elseif not bin then
-			cx:toast("error", "itda-docs.app 을 찾지 못했습니다")
+		local doc = focused_document(cx)
+		if not doc then
 			return
 		end
-		tern.process.spawn({ bin, "md", path })
+		cx.hosts:send(doc.host, { op = "app", path = doc.path }):next(function(answer: any, err: any, next_cx: WindowCx?)
+			local why = if type(answer) == "table" then answer.error else err
+			if why and next_cx then
+				next_cx:toast("error", "itda-docs 앱에서 열지 못했습니다", tostring(why))
+			end
+		end)
 	end,
 })
 

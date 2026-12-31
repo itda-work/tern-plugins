@@ -6,5 +6,10 @@ run "sleep 1.5"
 wait 500
 hover ".tn-pane.on .kit-web-page"
 close
+# 호스트 타이머는 가상 시간(wait)으로, 목록 읽기는 실제 시간(sleep)으로 간다.
+run "sleep 0.5"
+wait 1600
+run "sleep 0.7"
+wait 1600
 run "sleep 1; pgrep -f \"$PWD/scripts/serve-guard.*closing.md\" || printf 'ser%s\\n' ver-gone"
 expect "server-gone"
