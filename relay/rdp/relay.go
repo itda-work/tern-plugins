@@ -172,6 +172,16 @@ func (r *relay) serveRDP(w http.ResponseWriter, q *http.Request) {
 	log.Print("연결이 끝났다")
 }
 
+// 저장한 지문과 같은지 본다. 없으면 처음 본 것을 기억해, 떠 있는 동안에도 바뀐 인증서를 막는다.
+func (r *relay) trust(print string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pin == "" {
+		r.pin = print
+	}
+	return r.pin == print
+}
+
 func (r *relay) dial(x224 []byte) (net.Conn, []byte, int, error) {
 	raw, err := net.DialTimeout("tcp", r.target, handshakeTimeout)
 	if err != nil {
@@ -213,7 +223,7 @@ func (r *relay) dial(x224 []byte) (net.Conn, []byte, int, error) {
 	}
 	sum := sha256.Sum256(chain[0])
 	print := hex.EncodeToString(sum[:])
-	if r.pin != "" && r.pin != print {
+	if !r.trust(print) {
 		return fail(codeCertChanged, errors.New("서버 인증서가 저장한 것과 다르다"))
 	}
 	log.Printf("서버 인증서 SHA-256 %s", print)
