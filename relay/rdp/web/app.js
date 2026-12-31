@@ -13,6 +13,7 @@ history.replaceState(null, '', location.pathname + location.search);
 
 const KOREAN = 0x412;
 const FIT = 1;
+const CERT_UNKNOWN = 16385;
 const reasons = {
   1: '비밀번호가 틀렸습니다', 2: '로그인하지 못했습니다', 3: '이 사용자는 원격으로 접속할 권한이 없습니다',
   5: '중계가 끝났습니다. 명령 팔레트에서 다시 여세요', 6: '서버와 보안 방식이 맞지 않습니다',
@@ -113,9 +114,11 @@ new ResizeObserver(() => {
   }, 250);
 }).observe($('stage'));
 
+const ask = (path, body) => fetch(path, { method: 'POST', headers: { 'X-Relay-Key': key }, body })
+  .catch(() => { throw new Error('중계가 끝났습니다. 명령 팔레트에서 다시 여세요'); });
+
 async function connect() {
-  const res = await fetch('token', { method: 'POST', headers: { 'X-Relay-Key': key } })
-    .catch(() => { throw new Error('중계가 끝났습니다. 명령 팔레트에서 다시 여세요'); });
+  const res = await ask('token');
   if (!res.ok) throw new Error('이 페이지의 열쇠가 맞지 않습니다. 명령 팔레트에서 다시 여세요');
   const { token, target } = await res.json();
   const username = $('username').value;
@@ -135,12 +138,31 @@ async function connect() {
   return ui.connect(config);
 }
 
+// 처음 보는 서버다. 비밀번호를 보내기 전에 중계가 멈췄으니 지문을 보여 주고 묻는다.
+let offered = '';
+async function offerCert() {
+  offered = (await (await ask('token')).json()).cert;
+  $('fingerprint').textContent = offered.toUpperCase().match(/.{4}/g).join(' ');
+  $('cert').hidden = false;
+  return '';
+}
+$('distrust').addEventListener('click', () => { $('cert').hidden = true; });
+$('trust').addEventListener('click', async () => {
+  $('cert').hidden = true;
+  try {
+    const res = await ask('trust', offered);
+    if (res.ok) $('login').requestSubmit();
+    else $('message').textContent = '그사이 서버 인증서가 바뀌었습니다. 다시 연결하세요';
+  } catch (error) { $('message').textContent = explain(error); }
+});
+
 $('login').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('connect').disabled = true;
   $('message').textContent = '연결하는 중…';
   $('session').hidden = false;
   $('login').hidden = true;
+  $('cert').hidden = true;
   let ended;
   try {
     const session = await connect();
@@ -151,7 +173,8 @@ $('login').addEventListener('submit', async (e) => {
     screen.focus();
     ended = (await session.run()).reason();
   } catch (error) {
-    ended = explain(error);
+    ended = error?.rdcleanpathDetails?.()?.errorCode === CERT_UNKNOWN
+      ? await offerCert().catch(explain) : explain(error);
   }
   live = false;
   $('session').hidden = true;
@@ -175,6 +198,7 @@ $('username').value = query.get('user') ?? '';
 if ($('username').value) $('password').focus();
 setInterval(() => fetch('alive').catch(() => {}), 60_000);
 $('stage').append(screen);
-fetch('token', { method: 'POST', headers: { 'X-Relay-Key': key } })
+ask('token')
   .then((r) => r.ok ? r.json() : null)
-  .then((v) => { if (v) { $('target').textContent = v.target; document.title = `RDP ${v.target}`; } });
+  .then((v) => { if (v) { $('target').textContent = v.target; document.title = `RDP ${v.target}`; } })
+  .catch((error) => { $('message').textContent = explain(error); });

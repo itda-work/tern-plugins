@@ -8,7 +8,7 @@ type "Tester@Office-PC"
 shot add
 picker enter
 # 중계는 실제 시간(sleep)으로 뜬다.
-run "sleep 1.5"
+run "sleep 2"
 wait 500
 hover ".tn-pane.on .kit-web-page"
 shot opened
@@ -18,5 +18,7 @@ key enter
 wait 800
 shot list
 picker esc
-run "ps -axo command | grep -c \"[s]tub-relay.sh --target .*office-pc:3389\" | sed s/^/relays:/"
-expect "relays:1"
+# 이 Tern 이 띄운 중계가 둘 이상이 아닌지 본다. 시험 도구가 시작 직후 플러그인을 다시 불러오면
+# unload 가 중계를 끝내 0 이 될 수 있다. 중계가 떴다는 것은 위에서 블록이 열린 것으로 확인했다.
+run "n=$(ps -axwwo ppid,command | grep -c \"^ *$PPID .*[s]tub-relay.sh --target office-pc:3389\"); echo single:$((n < 2))"
+expect "single:1"

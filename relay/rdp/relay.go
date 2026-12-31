@@ -34,6 +34,8 @@ type relay struct {
 	tokens map[string]time.Time
 	seen   time.Time
 	live   int
+	// 확인을 기다리는 지문
+	offered string
 }
 
 func secret() string {
@@ -75,6 +77,7 @@ func sameOrigin(q *http.Request) bool {
 func (r *relay) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /token", r.issueToken)
+	mux.HandleFunc("POST /trust", r.trustCert)
 	mux.HandleFunc("GET /rdp", r.serveRDP)
 	// 열려 있는 페이지가 가끔 불러 중계가 스스로 끝나지 않게 한다.
 	mux.HandleFunc("GET /alive", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -100,18 +103,22 @@ func (r *relay) handler() http.Handler {
 	})
 }
 
+func (r *relay) authorized(q *http.Request) bool {
+	return sameOrigin(q) && subtle.ConstantTimeCompare([]byte(q.Header.Get("X-Relay-Key")), []byte(r.key)) == 1
+}
+
 // 페이지 열쇠를 접속 한 번에만 쓰는 토큰으로 바꾼다.
 func (r *relay) issueToken(w http.ResponseWriter, q *http.Request) {
-	if !sameOrigin(q) ||
-		subtle.ConstantTimeCompare([]byte(q.Header.Get("X-Relay-Key")), []byte(r.key)) != 1 {
+	if !r.authorized(q) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 	t := secret()
 	r.mu.Lock()
 	r.tokens[t] = time.Now().Add(time.Minute)
+	offered := r.offered
 	r.mu.Unlock()
-	json.NewEncoder(w).Encode(map[string]string{"token": t, "target": r.target})
+	json.NewEncoder(w).Encode(map[string]string{"token": t, "target": r.target, "cert": offered})
 }
 
 func (r *relay) takeToken(t string) bool {
@@ -172,14 +179,39 @@ func (r *relay) serveRDP(w http.ResponseWriter, q *http.Request) {
 	log.Print("연결이 끝났다")
 }
 
-// 저장한 지문과 같은지 본다. 없으면 처음 본 것을 기억해, 떠 있는 동안에도 바뀐 인증서를 막는다.
-func (r *relay) trust(print string) bool {
+// 확인받은 지문과 같은지 본다. 아직 없으면 페이지가 보여 줄 수 있게 적어 두고 막는다.
+func (r *relay) checkCert(print string) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.pin == "" {
-		r.pin = print
+	switch r.pin {
+	case print:
+		return 0, nil
+	case "":
+		r.offered = print
+		return codeCertUnknown, errors.New("처음 보는 서버 인증서다")
 	}
-	return r.pin == print
+	return codeCertChanged, errors.New("서버 인증서가 저장한 것과 다르다")
+}
+
+// 사용자가 확인한 지문을 받아들인다. 서버가 실제로 보낸 것만 되고, 이미 정한 지문은 바꾸지 못한다.
+func (r *relay) trustCert(w http.ResponseWriter, q *http.Request) {
+	if !r.authorized(q) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(q.Body, 65))
+	r.mu.Lock()
+	ok := r.pin == "" && r.offered != "" && r.offered == string(b)
+	if ok {
+		r.pin = r.offered
+	}
+	r.mu.Unlock()
+	if !ok {
+		http.Error(w, "conflict", http.StatusConflict)
+		return
+	}
+	r.onCert(string(b))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (r *relay) dial(x224 []byte) (net.Conn, []byte, int, error) {
@@ -223,11 +255,10 @@ func (r *relay) dial(x224 []byte) (net.Conn, []byte, int, error) {
 	}
 	sum := sha256.Sum256(chain[0])
 	print := hex.EncodeToString(sum[:])
-	if !r.trust(print) {
-		return fail(codeCertChanged, errors.New("서버 인증서가 저장한 것과 다르다"))
-	}
 	log.Printf("서버 인증서 SHA-256 %s", print)
-	r.onCert(print)
+	if code, err := r.checkCert(print); err != nil {
+		return fail(code, err)
+	}
 	reply, err := asn1.Marshal(cleanPathPDU{
 		Version: cleanPathVersion, X224: confirm, CertChain: chain, ServerAddr: raw.RemoteAddr().String(),
 	})

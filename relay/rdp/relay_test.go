@@ -230,27 +230,58 @@ func TestIdle(t *testing.T) {
 	}
 }
 
-// 지문 없이 시작한 중계도 처음 본 인증서를 기억해, 떠 있는 동안 바뀌면 막는다.
-func TestRemembersFirstCert(t *testing.T) {
+func trust(t *testing.T, r *relay, origin, key, sum string) int {
+	t.Helper()
+	q, _ := http.NewRequest("POST", r.origin+"/trust", strings.NewReader(sum))
+	q.Header.Set("Origin", origin)
+	q.Header.Set("X-Relay-Key", key)
+	res, err := http.DefaultClient.Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// 처음 보는 인증서는 확인받을 때까지 막고, 확인한 뒤에는 떠 있는 동안 바뀌어도 막는다.
+func TestAsksForFirstCert(t *testing.T) {
 	first, sum := fakeServer(t, 2)
-	other, _ := fakeServer(t, 2)
+	other, otherSum := fakeServer(t, 2)
 	r := start(t, first, "")
 	var told []string
 	r.onCert = func(s string) { told = append(told, s) }
-	for _, c := range []struct {
-		target string
-		code   int
-	}{{first, 0}, {other, codeCertChanged}, {first, 0}} {
-		r.target = c.target
+	try := func(target string, code int) {
+		t.Helper()
+		r.target = target
 		tok, _ := token(t, r, r.origin, r.key)
-		_, p, err := open(t, r, tok, c.target)
-		if err != nil || p.Error.Code != c.code {
-			t.Fatalf("%s: %v %+v", c.target, err, p)
+		_, p, err := open(t, r, tok, target)
+		if err != nil || p.Error.Code != code {
+			t.Fatalf("%v, 받은 오류 %d, 기대한 오류 %d", err, p.Error.Code, code)
+		}
+		if code != 0 && len(p.CertChain) != 0 {
+			t.Fatal("막으면서 서버 응답을 넘겼다")
 		}
 	}
-	for _, s := range told {
-		if s != sum {
-			t.Fatalf("막은 인증서를 알렸다: %v", told)
+	answer := func(want int, origin, key, sum string) {
+		t.Helper()
+		if got := trust(t, r, origin, key, sum); got != want {
+			t.Fatalf("확인 응답 %d, 기대 %d", got, want)
 		}
+	}
+	answer(http.StatusConflict, r.origin, r.key, "")
+	answer(http.StatusConflict, r.origin, r.key, sum)
+	try(first, codeCertUnknown)
+	try(first, codeCertUnknown)
+	answer(http.StatusForbidden, "http://evil.example", r.key, sum)
+	answer(http.StatusForbidden, r.origin, "wrong", sum)
+	answer(http.StatusConflict, r.origin, r.key, otherSum)
+	try(first, codeCertUnknown)
+	answer(http.StatusNoContent, r.origin, r.key, sum)
+	try(first, 0)
+	try(other, codeCertChanged)
+	answer(http.StatusConflict, r.origin, r.key, otherSum)
+	try(first, 0)
+	if !slices.Equal(told, []string{sum}) {
+		t.Fatalf("확인한 지문을 한 번만 알려야 한다: %v", told)
 	}
 }
