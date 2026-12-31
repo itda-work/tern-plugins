@@ -229,3 +229,28 @@ func TestIdle(t *testing.T) {
 		t.Fatal("접속 중에 끝난다")
 	}
 }
+
+// 지문 없이 시작한 중계도 처음 본 인증서를 기억해, 떠 있는 동안 바뀌면 막는다.
+func TestRemembersFirstCert(t *testing.T) {
+	first, sum := fakeServer(t, 2)
+	other, _ := fakeServer(t, 2)
+	r := start(t, first, "")
+	var told []string
+	r.onCert = func(s string) { told = append(told, s) }
+	for _, c := range []struct {
+		target string
+		code   int
+	}{{first, 0}, {other, codeCertChanged}, {first, 0}} {
+		r.target = c.target
+		tok, _ := token(t, r, r.origin, r.key)
+		_, p, err := open(t, r, tok, c.target)
+		if err != nil || p.Error.Code != c.code {
+			t.Fatalf("%s: %v %+v", c.target, err, p)
+		}
+	}
+	for _, s := range told {
+		if s != sum {
+			t.Fatalf("막은 인증서를 알렸다: %v", told)
+		}
+	}
+}
