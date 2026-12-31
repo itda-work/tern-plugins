@@ -1,0 +1,6 @@
+# 끄면 마크다운도 Tern 파일 블록으로 연다.
+size 1280 800
+ready
+plugins run plugin.itda-docs.toggle
+open-files tests/fixtures/sample.md
+file wait

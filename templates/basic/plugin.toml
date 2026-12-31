@@ -1,0 +1,12 @@
+schema = 1
+id = "__ID__"
+name = "__NAME__"
+version = "0.1.0"
+description = ""
+icon = "puzzle"
+host = "host.luau"
+window = "window.luau"
+
+[[blocks]]
+id = "main"
+title = "__NAME__"

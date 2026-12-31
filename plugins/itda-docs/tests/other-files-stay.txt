@@ -1,0 +1,5 @@
+# 마크다운이 아닌 파일은 Tern 파일 블록에 남는다.
+size 1280 800
+ready
+open-files tests/fixtures/plain.txt
+file wait

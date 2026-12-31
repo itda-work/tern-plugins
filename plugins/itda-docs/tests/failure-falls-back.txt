@@ -1,0 +1,7 @@
+# 뷰어가 시작하지 못하면 Tern 파일 블록으로 연다.
+size 1280 800
+ready
+open-files tests/fixtures/broken.md
+run "sleep 1"
+wait 500
+file wait

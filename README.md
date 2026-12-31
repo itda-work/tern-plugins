@@ -1,0 +1,29 @@
+# tern-plugins
+
+[Tern](https://github.com/stencil-hq/tern) 터미널 플러그인 모음이다. 플러그인 하나가 `plugins/<id>/` 폴더 하나다.
+
+| 플러그인 | 하는 일 |
+|---|---|
+| [itda-docs](plugins/itda-docs/README.md) | 마크다운 파일을 itda-docs 뷰어로 연다 |
+
+## 쓰기
+
+```sh
+just link itda-docs      # 이 저장소의 원본을 지금 쓰는 Tern 에 연결
+just status              # 로드 상태
+just unlink itda-docs    # 되돌리기
+```
+
+원격 저장소에 올린 뒤에는 `tern plugin install github.com/OWNER/REPO/plugins/<id>` 로도 설치한다.
+
+## 개발
+
+```sh
+just new my-plugin "내 플러그인"   # templates/basic 에서 만들기
+just check                         # 타입 검사(luau-lsp 필요)
+just test                          # 헤드리스 시나리오 전부, 동시에 4개
+just test my-plugin                # 하나만
+```
+
+- [docs/tern-plugin-system.md](docs/tern-plugin-system.md) — Tern 플러그인 구조 요약
+- [docs/markdown-viewer.md](docs/markdown-viewer.md) — 마크다운 기본 뷰어 검토 결과

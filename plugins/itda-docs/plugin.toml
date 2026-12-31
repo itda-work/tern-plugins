@@ -1,0 +1,7 @@
+schema = 1
+id = "itda-docs"
+name = "Itda Docs"
+version = "0.1.0"
+description = "마크다운 파일을 itda-docs 뷰어로 엽니다."
+icon = "file"
+window = "window.luau"

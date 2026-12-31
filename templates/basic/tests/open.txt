@@ -1,0 +1,6 @@
+size 1280 800
+ready
+plugins run plugin.__ID__.open
+plugins expect "Count: 0"
+type "+"
+plugins expect "Count: 1"

@@ -1,0 +1,15 @@
+# 자동 열기를 꺼도 명령으로 뷰어를 열고, 뷰어에서 원문으로 돌아온다.
+size 1280 800
+ready
+plugins run plugin.itda-docs.toggle
+file open tests/fixtures/sample.md split
+file wait
+plugins run plugin.itda-docs.view
+focus left
+run "sleep 1.5"
+wait 500
+shot viewer
+hover ".tn-pane.on .kit-web-page"
+plugins run plugin.itda-docs.source
+file wait
+shot source
