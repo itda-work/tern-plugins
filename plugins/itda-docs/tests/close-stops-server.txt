@@ -1,0 +1,10 @@
+# 뷰어 블록을 닫으면 서버 프로세스가 끝난다.
+size 1280 800
+ready
+open-files tests/fixtures/closing.md
+run "sleep 1.5"
+wait 500
+hover ".tn-pane.on .kit-web-page"
+close
+run "sleep 1; pgrep -f \"$PWD/scripts/serve-guard.*closing.md\" || printf 'ser%s\\n' ver-gone"
+expect "server-gone"

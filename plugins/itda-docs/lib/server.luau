@@ -1,7 +1,7 @@
 --!strict
 -- 문서 하나에 `itda-docs md serve` 프로세스 하나를 띄우고 끝낸다.
 
-export type Server = { path: string, child: Child?, pane: number?, done: boolean }
+export type Server = { path: string, child: Child?, pane: number?, missed: number, done: boolean }
 
 local server = {}
 
@@ -41,7 +41,7 @@ function server.start(
 	ready: (string?, string?, WindowCx?) -> (),
 	exited: () -> ()
 ): Server
-	local s: Server = { path = path, child = nil, pane = nil, done = false }
+	local s: Server = { path = path, child = nil, pane = nil, missed = 0, done = false }
 	local answered = false
 	local errors: { string } = {}
 	local timeout: any = nil

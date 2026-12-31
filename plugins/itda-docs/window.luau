@@ -7,6 +7,9 @@ local server = require("./lib/server")
 -- itda-docs 의 serve 는 포트 47800~47810 만 쓴다. 앱의 공유 기능이 쓸 자리를 남긴다.
 local MAX_SERVERS = 6
 
+-- 다른 창에서 닫은 블록은 이 창의 pane_closed 로 오지 않을 수 있어 주기적으로 확인한다.
+local SWEEP_MS = 30000
+
 local servers: { [string]: server.Server } = {}
 
 local function enabled(): boolean
@@ -27,6 +30,30 @@ local function drop(path: string)
 		servers[path] = nil
 		server.stop(s)
 	end
+end
+
+local sweeping = false
+
+local function watch_blocks()
+	if sweeping or next(servers) == nil then
+		return
+	end
+	sweeping = true
+	tern.timer(SWEEP_MS, function(cx: WindowCx?)
+		sweeping = false
+		if cx then
+			for path, s in table.clone(servers) do
+				if s.pane then
+					-- 블록을 옮기는 순간에 끝내지 않도록 두 번 연달아 없을 때만 정리한다.
+					s.missed = if cx.session:pane(s.pane) then 0 else s.missed + 1
+					if s.missed >= 2 then
+						drop(path)
+					end
+				end
+			end
+		end
+		watch_blocks()
+	end)
 end
 
 local function fall_back(cx: WindowCx, path: string, how: How, why: string)
@@ -113,6 +140,7 @@ local function open_viewer(cx: WindowCx, path: string, how: How): boolean
 		end
 	end)
 	servers[path] = s
+	watch_blocks()
 	return true
 end
 
