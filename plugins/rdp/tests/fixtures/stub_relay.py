@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = "abc123"
 parent = os.getppid()
+served = set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -16,22 +17,41 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(204 if self.path != "/alive" or self.headers["X-Relay-Key"] == KEY else 403)
 
     def do_POST(self):
-        ok = self.path == "/quit" and self.headers["X-Relay-Key"] == KEY and self.headers["Origin"] == origin
-        self.answer(204 if ok else 403)
-        if ok:
+        path, _, query = self.path.partition("?")
+        body = self.rfile.read(int(self.headers["Content-Length"] or 0)).decode()
+        if self.headers["X-Relay-Key"] != KEY or self.headers["Origin"] != origin:
+            return self.answer(403)
+        if path == "/save/wait":
+            # 페이지에서 로그인에 성공해 한 번 저장해 달라고 한 것처럼 답한다.
+            if query in served:
+                time.sleep(3600)
+            served.add(query)
+            wanted = json.dumps({"save": True, "user": "tester", "password": "비밀 pw"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(wanted)))
+            self.end_headers()
+            self.wfile.write(wanted)
+            return
+        if path in ("/login", "/save/done"):
+            with open(LOG, "a") as f:
+                f.write(f"{path} {query.startswith('ticket=')} {body}\n")
+        self.answer(204)
+        if path == "/quit":
             os._exit(0)
 
     def log_message(self, *_):
         pass
 
 
+STATE = sys.argv[sys.argv.index("--state") + 1]
+LOG = STATE + ".log"
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 origin = f"http://127.0.0.1:{server.server_port}"
 threading.Thread(target=server.serve_forever, daemon=True).start()
 # 시험이 터미널에서 기다리기 시작한 뒤에 블록이 열리게 한다.
 time.sleep(1.5)
 state = {"url": f"{origin}/#{KEY}", "cert": ""}
-with open(sys.argv[sys.argv.index("--state") + 1], "w") as f:
+with open(STATE, "w") as f:
     json.dump(state, f)
 print(json.dumps(state), flush=True)
 while os.getppid() == parent:

@@ -117,6 +117,32 @@ new ResizeObserver(() => {
 const ask = (path, body) => fetch(path, { method: 'POST', headers: { 'X-Relay-Key': key }, body })
   .catch(() => { throw new Error('중계가 끝났습니다. 명령 팔레트에서 다시 여세요'); });
 
+// 플러그인이 열었으면 번호표가 있다. 저장한 로그인 정보는 이 번호표로 한 번만 받는다.
+const ticket = query.get('ticket');
+const withTicket = (path) => `${path}?ticket=${encodeURIComponent(ticket)}`;
+let stored = null;
+async function restoreLogin() {
+  if (!ticket) return;
+  $('remember').hidden = false;
+  const res = await ask(withTicket('login/take'));
+  if (res.status !== 200) return;
+  stored = await res.json();
+  $('username').value = stored.user;
+  $('password').value = stored.password;
+  $('save').checked = true;
+}
+
+// 로그인에 성공한 뒤에만 저장한다. 저장해 둔 것이 있는데 표시를 끄면 지운다.
+async function keepLogin(user, password) {
+  const save = $('save').checked;
+  const same = save ? stored?.user === user && stored?.password === password : !stored;
+  if (!ticket || same) return;
+  const res = await ask(withTicket('save'), JSON.stringify(save ? { save, user, password } : { forget: true }));
+  if (res.ok) stored = save ? { user, password } : null;
+  const what = save ? '저장' : '삭제';
+  status(res.ok ? `비밀번호를 ${what}했습니다` : `비밀번호를 ${what}하지 못했습니다. 명령 팔레트에서 다시 열어 로그인하세요`);
+}
+
 async function connect() {
   const res = await ask('token');
   if (!res.ok) throw new Error('이 페이지의 열쇠가 맞지 않습니다. 명령 팔레트에서 다시 여세요');
@@ -165,12 +191,16 @@ $('login').addEventListener('submit', async (e) => {
   $('cert').hidden = true;
   let ended;
   try {
+    const user = $('username').value;
+    const password = $('password').value;
     const session = await connect();
-    $('password').value = '';
+    // 저장하기로 했으면 끊겼을 때 바로 다시 연결할 수 있게 둔다.
+    if (!$('save').checked) $('password').value = '';
     live = true;
     status('');
     ui.setVisibility(true);
     screen.focus();
+    keepLogin(user, password).catch((error) => status(explain(error)));
     ended = (await session.run()).reason();
   } catch (error) {
     ended = error?.rdcleanpathDetails?.()?.errorCode === CERT_UNKNOWN
@@ -192,10 +222,13 @@ screen.addEventListener('ready', async (e) => {
     .observe(screen.shadowRoot.querySelector('canvas'), { attributeFilter: ['width', 'height'] });
   bindTouch(screen, screen.shadowRoot.querySelector('canvas'));
   await init(query.get('log') ?? 'WARN');
+  await restoring;
   $('connect').disabled = false;
+  if (stored) $('login').requestSubmit();
 });
 $('username').value = query.get('user') ?? '';
 if ($('username').value) $('password').focus();
+const restoring = restoreLogin().catch((error) => { $('message').textContent = explain(error); });
 setInterval(() => fetch('alive').catch(() => {}), 60_000);
 $('stage').append(screen);
 ask('token')

@@ -9,18 +9,35 @@ local function problem(cx: WindowCx, title: string, answer: any, err: any)
 	cx:toast("error", title, tostring(why))
 end
 
+-- 비밀번호는 이 기기의 키체인에만 둔다. PC 마다 {user, password} 하나다.
+local function secret_name(id: string): string
+	return "login-" .. tern.sha256(id):sub(1, 40)
+end
+
+local function read_login(text: string?): any
+	local ok, login = pcall(tern.json.decode, text or "")
+	if ok and type(login) == "table" and type(login.user) == "string" and type(login.password) == "string" then
+		return { user = login.user, password = login.password }
+	end
+	return nil
+end
+
 local function origin(url: string): string?
 	return url:match("^(https?://[^/]+)")
 end
 
-local function show(cx: WindowCx, url: string)
+local function focus_open(cx: WindowCx, url: string): boolean
 	local here = origin(url)
 	for _, info in cx.session:panes() do
 		if info.url and origin(info.url) == here then
 			cx.layout:focus(info.pane)
-			return
+			return true
 		end
 	end
+	return false
+end
+
+local function show(cx: WindowCx, url: string)
 	local target = cx.session:focused()
 	if tern.runtime.os == "ios" or not target then
 		cx:open(url)
@@ -42,13 +59,70 @@ local function show(cx: WindowCx, url: string)
 		end)
 end
 
+-- 페이지에서 로그인에 성공하면 저장하거나 지우고, 결과를 페이지에 알린다.
+local function wait_save(cx: WindowCx, host: number, id: string, ticket: string)
+	cx.hosts:send(host, { op = "wait_save", id = id, ticket = ticket }, { timeout_ms = 600000 })
+		:next(function(wanted: any)
+			if type(wanted) ~= "table" or not (wanted.save or wanted.forget) then
+				return
+			end
+			local login = if wanted.save then read_login(tern.json.encode(wanted)) else nil
+			if wanted.save and not login then
+				return
+			end
+			tern.secrets
+				.set(secret_name(id), if login then tern.json.encode(login) else nil)
+				:next(function(_: any, err: any, next_cx: WindowCx?)
+					if not next_cx then
+						return
+					end
+					if err then
+						problem(next_cx, "키체인을 바꾸지 못했습니다", nil, err)
+					end
+					next_cx.hosts:send(host, { op = "save_done", id = id, ticket = ticket, ok = err == nil })
+					-- 같은 페이지에서 끊고 다시 로그인하며 바꿀 수 있다.
+					wait_save(next_cx, host, id, ticket)
+				end)
+		end)
+end
+
+-- 저장한 비밀번호가 있으면 중계에 맡긴 뒤 블록을 연다. 없거나 읽지 못해도 블록은 연다.
+local function open_page(cx: WindowCx, host: number, id: string, url: string, ticket: string)
+	local function finish(last: WindowCx)
+		show(last, url)
+		wait_save(last, host, id, ticket)
+	end
+	tern.secrets.get(secret_name(id)):next(function(text: string?, err: any, next_cx: WindowCx?)
+		if not next_cx then
+			return
+		end
+		if err then
+			problem(next_cx, "저장한 비밀번호를 읽지 못했습니다", nil, err)
+		end
+		local login = read_login(text)
+		if not login then
+			finish(next_cx)
+			return
+		end
+		next_cx.hosts:send(host, { op = "login", id = id, ticket = ticket, login = login })
+			:next(function(_: any, _err: any, last: WindowCx?)
+				if last then
+					finish(last)
+				end
+			end)
+	end)
+end
+
 local function connect(cx: WindowCx, host: number, id: string)
 	cx.hosts:send(host, { op = "open", id = id }, { timeout_ms = 12000 }):next(function(answer: any, err: any, next_cx: WindowCx?)
 		if not next_cx then
 			return
 		end
 		if type(answer) == "table" and type(answer.url) == "string" then
-			show(next_cx, answer.url)
+			-- 이미 열려 있으면 그 블록으로 간다.
+			if not focus_open(next_cx, answer.url) then
+				open_page(next_cx, host, id, answer.url, answer.ticket)
+			end
 		else
 			problem(next_cx, "원격 데스크톱을 열지 못했습니다", answer, err)
 		end
@@ -123,7 +197,7 @@ tern.command({
 tern.command({
 	id = "remove",
 	title = "원격 데스크톱 PC 지우기",
-	description = "저장한 주소와 기억한 서버 인증서를 지웁니다",
+	description = "저장한 주소와 비밀번호, 기억한 서버 인증서를 지웁니다",
 	icon = "trash",
 	run = function(cx)
 		with_pcs(cx, function(list_cx, host, items)
@@ -140,11 +214,17 @@ tern.command({
 						if not last then
 							return
 						end
-						if type(answer) == "table" and answer.ok then
-							last:toast("info", item.label .. " 을(를) 지웠습니다")
-						else
+						if type(answer) ~= "table" or not answer.ok then
 							problem(last, "지우지 못했습니다", answer, err)
+							return
 						end
+						tern.secrets.set(secret_name(item.id), nil):next(function(_: any, why: any, done_cx: WindowCx?)
+							if done_cx and why then
+								problem(done_cx, "저장한 비밀번호를 지우지 못했습니다", nil, why)
+							elseif done_cx then
+								done_cx:toast("info", item.label .. " 을(를) 지웠습니다")
+							end
+						end)
 					end)
 				end)
 		end)

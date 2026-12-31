@@ -333,3 +333,77 @@ func TestSaveState(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginHandoff(t *testing.T) {
+	s := httptest.NewUnstartedServer(nil)
+	r := newRelay("127.0.0.1:1", s.Listener.Addr().String(), "", nil)
+	r.saveWait = 300 * time.Millisecond
+	s.Config.Handler = r.handler()
+	s.Start()
+	t.Cleanup(s.Close)
+	post := func(path, key, body string) (int, string) {
+		q, _ := http.NewRequest("POST", r.origin+path, strings.NewReader(body))
+		q.Header.Set("Origin", r.origin)
+		q.Header.Set("X-Relay-Key", key)
+		res, err := http.DefaultClient.Do(q)
+		if err != nil {
+			t.Error(err)
+			return 0, ""
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	want := func(code int, text, path, key, body string) {
+		t.Helper()
+		if c, b := post(path, key, body); c != code || text != "" && b != text {
+			t.Fatalf("%s: %d %q", path, c, b)
+		}
+	}
+	const login = `{"user":"u","password":"비밀"}`
+	for _, path := range []string{"/login", "/login/take", "/save", "/save/wait", "/save/done"} {
+		want(http.StatusForbidden, "", path+"?ticket=a", "wrong", login)
+		want(http.StatusForbidden, "", path, r.key, login)
+	}
+	want(http.StatusBadRequest, "", "/login?ticket=a", r.key, "{")
+	want(http.StatusBadRequest, "", "/login?ticket=a", r.key, `"`+strings.Repeat("x", loginMax)+`"`)
+
+	// 맡긴 것은 같은 번호표로 한 번만 가져간다.
+	want(http.StatusNoContent, "", "/login?ticket=a", r.key, login)
+	want(http.StatusNoContent, "", "/login/take?ticket=b", r.key, "")
+	want(http.StatusOK, login, "/login/take?ticket=a", r.key, "")
+	want(http.StatusNoContent, "", "/login/take?ticket=a", r.key, "")
+
+	// 기다리는 창이 없거나, 창이 답하지 않거나, 저장에 실패하면 실패라고 답한다.
+	want(http.StatusGatewayTimeout, "", "/save?ticket=a", r.key, login)
+	for _, c := range []struct {
+		done string
+		code int
+	}{{"", http.StatusGatewayTimeout}, {"false", http.StatusGatewayTimeout}, {"true", http.StatusNoContent}} {
+		got := make(chan string)
+		go func() {
+			_, b := post("/save/wait?ticket=a", r.key, "")
+			if c.done != "" {
+				post("/save/done?ticket=a", r.key, c.done)
+			}
+			got <- b
+		}()
+		want(c.code, "", "/save?ticket=a", r.key, login)
+		if b := <-got; b != login {
+			t.Fatalf("창이 받은 것이 다르다: %q", b)
+		}
+	}
+
+	// 답을 못 받은 앞선 요청이 다음 요청의 결과를 가로채지 않는다.
+	first := make(chan int)
+	go func() { c, _ := post("/save?ticket=a", r.key, login); first <- c }()
+	post("/save/wait?ticket=a", r.key, "")
+	go func() {
+		post("/save/wait?ticket=a", r.key, "")
+		post("/save/done?ticket=a", r.key, "true")
+	}()
+	want(http.StatusNoContent, "", "/save?ticket=a", r.key, `{"forget":true}`)
+	if c := <-first; c != http.StatusGatewayTimeout {
+		t.Fatalf("앞선 요청이 결과를 가로챘다: %d", c)
+	}
+}
