@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>RDP</title>
+<link rel="stylesheet" href="app.css">
+<form id="login" autocomplete="off">
+  <h1 id="target">RDP</h1>
+  <label>사용자 <input id="username" required autofocus spellcheck="false"></label>
+  <label>비밀번호 <input id="password" type="password"></label>
+  <button id="connect" disabled>연결</button>
+  <p id="message" role="alert"></p>
+</form>
+<div id="session" hidden>
+  <div id="bar">
+    <button data-do="hangul">한/영</button>
+    <button data-do="win">Win</button>
+    <button data-do="cad">Ctrl+Alt+Del</button>
+    <button data-do="send">클립보드 보내기</button>
+    <button data-do="save">클립보드 가져오기</button>
+    <label><input type="checkbox" id="mac" checked> ⌘를 Ctrl 로</label>
+    <span id="status"></span>
+    <button data-do="end">끊기</button>
+  </div>
+  <div id="stage"></div>
+</div>
+<script type="module" src="app.js"></script>
+</html>

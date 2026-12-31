@@ -1,0 +1,8 @@
+schema = 1
+id = "rdp"
+name = "Remote Desktop"
+version = "0.1.0"
+description = "Windows PC 를 원격 데스크톱(RDP)으로 블록에서 엽니다."
+icon = "globe"
+host = "host.luau"
+window = "window.luau"

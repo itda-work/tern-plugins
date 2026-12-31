@@ -1,0 +1,231 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/asn1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+var x224Request = []byte{3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0}
+
+// 협상과 TLS 뒤에 받은 바이트를 그대로 돌려주는 가짜 RDP 서버.
+func fakeServer(t *testing.T, protocol byte) (string, string) {
+	t.Helper()
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				if _, err := readTPKT(c); err != nil {
+					return
+				}
+				c.Write([]byte{3, 0, 0, 19, 14, 0xd0, 0, 0, 0, 0, 0, 2, 0, 8, 0, protocol, 0, 0, 0})
+				s := tls.Server(c, &tls.Config{
+					Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+					// Windows 11 처럼 psk_key_exchange_modes(45) 가 없는 클라이언트를 받지 않는다.
+					GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+						if !slices.Contains(h.Extensions, 45) {
+							return nil, errors.New("psk_key_exchange_modes 가 없다")
+						}
+						return nil, nil
+					},
+				})
+				io.Copy(s, s)
+			}()
+		}
+	}()
+	sum := sha256.Sum256(der)
+	return ln.Addr().String(), hex.EncodeToString(sum[:])
+}
+
+func start(t *testing.T, target, pin string) *relay {
+	t.Helper()
+	s := httptest.NewUnstartedServer(nil)
+	r := newRelay(target, s.Listener.Addr().String(), pin, os.DirFS("web"))
+	s.Config.Handler = r.handler()
+	s.Start()
+	t.Cleanup(s.Close)
+	return r
+}
+
+func token(t *testing.T, r *relay, origin, key string) (string, int) {
+	t.Helper()
+	q, _ := http.NewRequest("POST", r.origin+"/token", nil)
+	q.Header.Set("Origin", origin)
+	q.Header.Set("X-Relay-Key", key)
+	res, err := http.DefaultClient.Do(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var v struct{ Token string }
+	json.NewDecoder(res.Body).Decode(&v)
+	return v.Token, res.StatusCode
+}
+
+func open(t *testing.T, r *relay, tok, dest string) (*websocket.Conn, *cleanPathPDU, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws://"+r.host+"/rdp", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {r.origin}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.CloseNow() })
+	b, err := asn1.Marshal(cleanPathPDU{Version: cleanPathVersion, Destination: dest, ProxyAuth: tok, X224: x224Request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.Write(ctx, websocket.MessageBinary, b)
+	_, msg, err := ws.Read(ctx)
+	if err != nil {
+		return ws, nil, err
+	}
+	var p cleanPathPDU
+	if _, err := asn1.Unmarshal(msg, &p); err != nil {
+		t.Fatal(err)
+	}
+	return ws, &p, nil
+}
+
+func TestRelaysAfterTLS(t *testing.T) {
+	target, pin := fakeServer(t, 2)
+	r := start(t, target, pin)
+	tok, _ := token(t, r, r.origin, r.key)
+	ws, p, err := open(t, r, tok, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Error.Code != 0 || len(p.CertChain) != 1 || len(p.X224) != 19 {
+		t.Fatalf("응답이 다르다: %+v", p)
+	}
+	want := bytes.Repeat([]byte("화면"), 50000)
+	c := websocket.NetConn(t.Context(), ws, websocket.MessageBinary)
+	go c.Write(want)
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("바이트가 그대로 돌아오지 않았다: %v", err)
+	}
+	if _, _, err := open(t, r, tok, target); err == nil {
+		t.Fatal("쓴 토큰을 다시 받았다")
+	}
+}
+
+func TestRejects(t *testing.T) {
+	target, _ := fakeServer(t, 2)
+	r := start(t, target, "")
+	if _, _, err := open(t, r, "", target); err == nil {
+		t.Fatal("토큰 없이 연결했다")
+	}
+	tok, _ := token(t, r, r.origin, r.key)
+	if _, _, err := open(t, r, tok, "10.0.0.1:3389"); err == nil {
+		t.Fatal("다른 대상으로 연결했다")
+	}
+	if _, code := token(t, r, "http://evil.example", r.key); code != http.StatusForbidden {
+		t.Fatalf("다른 Origin 에 토큰을 냈다: %d", code)
+	}
+	if _, code := token(t, r, r.origin, "wrong"); code != http.StatusForbidden {
+		t.Fatalf("틀린 열쇠에 토큰을 냈다: %d", code)
+	}
+	_, res, err := websocket.Dial(t.Context(), "ws://"+r.host+"/rdp", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"http://evil.example"}}})
+	if err == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatal("다른 Origin 의 WebSocket 을 받았다")
+	}
+	q, _ := http.NewRequest("GET", r.origin+"/", nil)
+	q.Host = "evil.example"
+	if res, err := http.DefaultClient.Do(q); err != nil || res.StatusCode != http.StatusForbidden {
+		t.Fatal("다른 Host 를 받았다")
+	}
+}
+
+// 다른 기기의 Tern 은 이 중계를 자기 쪽 127.0.0.1 의 다른 포트로 이어 준다.
+func TestForwardedPort(t *testing.T) {
+	r := start(t, "127.0.0.1:1", "")
+	for _, c := range []struct {
+		host, origin string
+		code         int
+	}{
+		{"127.0.0.1:59824", "http://127.0.0.1:59824", http.StatusOK},
+		{"localhost:59824", "http://localhost:59824", http.StatusOK},
+		{"127.0.0.1:59824", "http://127.0.0.1:8000", http.StatusForbidden},
+		{"127.0.0.1:59824", "", http.StatusForbidden},
+		{"evil.example:59824", "http://evil.example:59824", http.StatusForbidden},
+		{"127.0.0.1.evil.example:80", "http://127.0.0.1.evil.example:80", http.StatusForbidden},
+	} {
+		q, _ := http.NewRequest("POST", r.origin+"/token", nil)
+		q.Host = c.host
+		q.Header.Set("Origin", c.origin)
+		q.Header.Set("X-Relay-Key", r.key)
+		res, err := http.DefaultClient.Do(q)
+		if err != nil || res.StatusCode != c.code {
+			t.Errorf("%s %s: %v %v", c.host, c.origin, res, err)
+		}
+	}
+}
+
+func TestServerProblems(t *testing.T) {
+	good, _ := fakeServer(t, 2)
+	plain, _ := fakeServer(t, 0)
+	for _, c := range []struct {
+		name, target, pin string
+		code              int
+	}{
+		{"바뀐 인증서", good, strings.Repeat("0", 64), codeCertChanged},
+		{"암호화 없는 서버", plain, "", codeNegotiation},
+		{"닫힌 포트", "127.0.0.1:1", "", codeUnreachable},
+	} {
+		r := start(t, c.target, c.pin)
+		tok, _ := token(t, r, r.origin, r.key)
+		_, p, err := open(t, r, tok, c.target)
+		if err != nil || p.Error.Code != c.code {
+			t.Errorf("%s: %v %+v", c.name, err, p)
+		}
+	}
+}
+
+func TestIdle(t *testing.T) {
+	r := newRelay("127.0.0.1:1", "127.0.0.1:2", "", nil)
+	r.seen = time.Now().Add(-time.Hour)
+	if !r.idleFor(time.Minute) {
+		t.Fatal("쓰지 않는데 남는다")
+	}
+	r.live = 1
+	if r.idleFor(time.Minute) {
+		t.Fatal("접속 중에 끝난다")
+	}
+}

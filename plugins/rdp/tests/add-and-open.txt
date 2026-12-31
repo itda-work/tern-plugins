@@ -1,0 +1,22 @@
+# 처음에는 주소를 묻고, 더한 PC 를 블록으로 연다. 다시 열면 목록이 나온다.
+size 1280 800
+ready
+palette "원격 데스크톱 열기"
+key enter
+wait 800
+type "Tester@Office-PC"
+shot add
+picker enter
+# 중계는 실제 시간(sleep)으로 뜬다.
+run "sleep 1.5"
+wait 500
+hover ".tn-pane.on .kit-web-page"
+shot opened
+focus left
+palette "원격 데스크톱 열기"
+key enter
+wait 800
+shot list
+picker esc
+run "ps -axo command | grep -c \"[s]tub-relay.sh --target .*office-pc:3389\" | sed s/^/relays:/"
+expect "relays:1"

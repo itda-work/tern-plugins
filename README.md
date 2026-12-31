@@ -5,6 +5,7 @@
 | 플러그인 | 하는 일 |
 |---|---|
 | [itda-docs](plugins/itda-docs/README.md) | 마크다운 파일을 itda-docs 뷰어로 연다 |
+| [rdp](plugins/rdp/README.md) | Windows PC 를 원격 데스크톱(RDP)으로 블록에서 연다 (시제품) |
 
 ## 설치
 
