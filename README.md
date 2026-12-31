@@ -31,6 +31,17 @@ just test                          # 헤드리스 시나리오 전부, 동시에
 just test my-plugin                # 하나만
 ```
 
+`just check` 에는 [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) 가 필요하다. Homebrew 에 없으므로 릴리스에서 받아 `PATH` 에 있는 폴더에 넣는다(macOS, 1.71.0 으로 확인).
+
+```sh
+tmp=$(mktemp -d)
+curl -fL -o "$tmp/luau-lsp.zip" https://github.com/JohnnyMorganz/luau-lsp/releases/latest/download/luau-lsp-macos.zip
+unzip "$tmp/luau-lsp.zip" -d "$tmp"
+mkdir -p ~/.local/bin
+install -m 755 "$tmp/luau-lsp" ~/.local/bin/luau-lsp
+luau-lsp --version
+```
+
 - [docs/tern-plugin-system.md](docs/tern-plugin-system.md) — Tern 플러그인 구조 요약
 - [docs/markdown-viewer.md](docs/markdown-viewer.md) — 마크다운 기본 뷰어 검토 결과
 
