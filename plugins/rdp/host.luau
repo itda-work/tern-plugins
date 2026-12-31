@@ -108,7 +108,8 @@ local function open(pc: Pc, reply: (any) -> ())
 		table.insert(argv, "--pin")
 		table.insert(argv, pin)
 	end
-	local ok, child = pcall(tern.process.spawn, argv, {
+	-- pcall 을 거치면 옵션의 타입을 추론하지 못해 따로 적는다.
+	local options: SpawnOptions = {
 		stdout = function(line: string)
 			local parsed, info = pcall(tern.json.decode, line)
 			if not parsed or type(info) ~= "table" then
@@ -133,7 +134,8 @@ local function open(pc: Pc, reply: (any) -> ())
 			end
 			settle(relay, { error = "중계 프로그램이 끝났습니다 (" .. tostring(result.status) .. ") " .. result.stderr })
 		end,
-	})
+	}
+	local ok, child = pcall(tern.process.spawn, argv, options)
 	if not ok then
 		relays[pc.address] = nil
 		settle(relay, { error = tostring(child) })
