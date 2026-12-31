@@ -8,6 +8,8 @@ type State = { url: string, cert: string }
 
 local START_TIMEOUT_MS = 8000
 local PROBE_TIMEOUT_MS = 2000
+-- 블록을 연 뒤 이 시간 안에 로그인하면 비밀번호를 저장할 수 있다.
+local SAVE_TIMEOUT_MS = 600000
 -- 중계는 플러그인보다 오래 산다. Tern 은 아무 플러그인이나 바뀌면 모두 다시 불러오므로, unload 에서
 -- 끝내면 열린 접속이 끊긴다. 대신 페이지가 1분마다 살아 있음을 알리고, 블록이 닫히면 이 시간 뒤에
 -- 중계가 스스로 끝난다. 다시 불러온 뒤에는 중계가 적어 둔 파일로 찾아 이어 쓴다.
@@ -61,8 +63,14 @@ local function percent(s: string): string
 	end))
 end
 
-local function address_for(pc: Pc, url: string): string
-	return if pc.user then (url:gsub("/#", "/?user=" .. percent(pc.user):gsub("%%", "%%%%") .. "#", 1)) else url
+-- 번호표는 저장한 로그인 정보의 짝을 맞추는 데만 쓴다. 비밀이 아니며, 접근은 주소의 열쇠가 막는다.
+local function address_for(pc: Pc, url: string, ticket: string): string
+	local query = "?ticket=" .. ticket
+	if pc.user then
+		query ..= "&user=" .. percent(pc.user)
+	end
+	local at = url:find("#", 1, true) or #url + 1
+	return url:sub(1, at - 1) .. query .. url:sub(at)
 end
 
 local function state_path(target: string): string
@@ -82,18 +90,20 @@ local function read_state(target: string): State?
 end
 
 -- 떠 있는 중계에 열쇠와 함께 묻는다. 다른 프로그램이 같은 포트를 쓰고 있으면 열쇠가 맞지 않는다.
-local function ask(state: State, method: string, path: string, done: (boolean) -> ())
+type Ask = { body: string?, timeout_ms: number? }
+local function ask(state: State, method: string, path: string, done: (boolean, string) -> (), opts: Ask?)
 	local origin, key = state.url:match("^(http://127%.0%.0%.1:%d+)/#(%x+)$")
 	if not origin or not key then
-		done(false)
+		done(false, "")
 		return
 	end
 	tern.fetch(origin .. path, {
 		method = method,
 		headers = { Origin = origin, ["X-Relay-Key"] = key },
-		timeout_ms = PROBE_TIMEOUT_MS,
+		body = opts and opts.body,
+		timeout_ms = opts and opts.timeout_ms or PROBE_TIMEOUT_MS,
 	}, function(result)
-		done(result.status == 204)
+		done(result.status == 200 or result.status == 204, result.body)
 	end)
 end
 
@@ -153,7 +163,12 @@ end
 local function open(pc: Pc, reply: (any) -> ())
 	local target = pc.address
 	local function answer(result: any)
-		reply(if result.url then { url = address_for(pc, result.url) } else result)
+		if result.url then
+			local ticket = tern.sha256(target .. tern.now() .. math.random()):sub(1, 16)
+			reply({ url = address_for(pc, result.url, ticket), ticket = ticket })
+		else
+			reply(result)
+		end
 	end
 	if opening[target] then
 		table.insert(opening[target], answer)
@@ -192,6 +207,31 @@ local function forget(target: string)
 	local certs = certificates()
 	certs[target] = nil
 	tern.kv.set("certs", certs)
+end
+
+-- 창과 중계 사이에서 로그인 정보를 넘긴다. 여기서는 저장하거나 기록하지 않는다.
+local function relay_login(data: any, reply: (any) -> ())
+	local pc = find(data.id)
+	local state = if pc then read_state(pc.address) else nil
+	if not state then
+		reply({ error = "떠 있는 중계가 없습니다" })
+		return
+	end
+	local query = "?ticket=" .. percent(tostring(data.ticket))
+	if data.op == "login" then
+		ask(state, "POST", "/login" .. query, function(ok)
+			reply({ ok = ok })
+		end, { body = tern.json.encode(data.login) })
+	elseif data.op == "wait_save" then
+		ask(state, "POST", "/save/wait" .. query, function(ok, body)
+			local parsed, wanted = pcall(tern.json.decode, body)
+			reply(if ok and parsed and type(wanted) == "table" then wanted else {})
+		end, { timeout_ms = SAVE_TIMEOUT_MS })
+	else
+		ask(state, "POST", "/save/done" .. query, function(ok)
+			reply({ ok = ok })
+		end, { body = if data.ok == true then "true" else "false" })
+	end
 end
 
 tern.on("message", function(ev: HostMessage): any
@@ -233,6 +273,11 @@ tern.on("message", function(ev: HostMessage): any
 			return { error = "목록에 없는 PC 입니다" }
 		end
 		open(pc, function(result)
+			ev:reply(result)
+		end)
+		return nil
+	elseif data.op == "login" or data.op == "wait_save" or data.op == "save_done" then
+		relay_login(data, function(result)
 			ev:reply(result)
 		end)
 		return nil

@@ -9,14 +9,24 @@ wait 800
 type "Tester@Office-PC"
 shot add
 picker enter
-# 답은 실제 시간(sleep)에 오고 wait 에서 처리된다. 추가하기와 열기의 답을 차례로 받는다.
+# 답은 실제 시간(sleep)에 오고 wait 에서 처리된다. 추가하기, 열기, 저장한 비밀번호의 답을 차례로 받는다.
+# 블록이 떠서 포커스를 가져갔을 수 있으니 기다리기 전에 터미널을 누른다.
 run "sleep 0.5"
 wait 200
-run "sleep 4"
+run "sleep 3"
 wait 500
-hover ".tn-pane.on .kit-web-page"
+click 200 500
+run "sleep 1"
+wait 500
+click 200 500
+run "sleep 1"
+wait 500
+click 200 500
+run "sleep 1"
+wait 500
+hover ".kit-web-page"
 shot opened
-focus left
+click 200 500
 palette "원격 데스크톱 열기"
 key enter
 wait 800

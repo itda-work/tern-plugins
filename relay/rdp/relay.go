@@ -30,6 +30,8 @@ type relay struct {
 	pages  fs.FS
 	onCert func(sum string)
 	onQuit func()
+	// 페이지가 저장 결과를 기다리는 시간
+	saveWait time.Duration
 
 	mu     sync.Mutex
 	tokens map[string]time.Time
@@ -49,7 +51,7 @@ func newRelay(target, host, pin string, pages fs.FS) *relay {
 	return &relay{
 		target: target, host: host, origin: "http://" + host,
 		key: secret(), pin: pin, pages: pages, tokens: map[string]time.Time{}, seen: time.Now(),
-		onCert: func(string) {}, onQuit: func() {},
+		onCert: func(string) {}, onQuit: func() {}, saveWait: 10 * time.Second,
 	}
 }
 
@@ -80,6 +82,7 @@ func (r *relay) handler() http.Handler {
 	mux.HandleFunc("POST /token", r.issueToken)
 	mux.HandleFunc("POST /trust", r.trustCert)
 	mux.HandleFunc("GET /rdp", r.serveRDP)
+	r.handleLogin(mux)
 	// 열려 있는 페이지가 가끔 불러 중계가 스스로 끝나지 않게 한다.
 	// 열쇠를 함께 보내면 그 열쇠의 중계가 맞는지도 답한다.
 	mux.HandleFunc("GET /alive", func(w http.ResponseWriter, q *http.Request) {
