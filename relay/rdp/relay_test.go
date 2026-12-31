@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -283,5 +284,52 @@ func TestAsksForFirstCert(t *testing.T) {
 	try(first, 0)
 	if !slices.Equal(told, []string{sum}) {
 		t.Fatalf("확인한 지문을 한 번만 알려야 한다: %v", told)
+	}
+}
+
+func TestAliveAndQuit(t *testing.T) {
+	r := start(t, "127.0.0.1:1", "")
+	quit := make(chan struct{}, 9)
+	r.onQuit = func() { quit <- struct{}{} }
+	for _, c := range []struct {
+		method, path, origin, key string
+		code                      int
+	}{
+		{"GET", "/alive", "", "", http.StatusNoContent},
+		{"GET", "/alive", "", r.key, http.StatusNoContent},
+		{"GET", "/alive", "", "wrong", http.StatusForbidden},
+		{"POST", "/quit", r.origin, "wrong", http.StatusForbidden},
+		{"POST", "/quit", "http://evil.example", r.key, http.StatusForbidden},
+		{"POST", "/quit", r.origin, r.key, http.StatusNoContent},
+	} {
+		q, _ := http.NewRequest(c.method, "http://"+r.host+c.path, nil)
+		q.Header.Set("Origin", c.origin)
+		q.Header.Set("X-Relay-Key", c.key)
+		res, err := http.DefaultClient.Do(q)
+		if err != nil || res.StatusCode != c.code {
+			t.Fatalf("%+v: %v %v", c, err, res)
+		}
+		res.Body.Close()
+	}
+	<-quit
+	if len(quit) != 0 {
+		t.Fatal("거부한 요청으로 끝내려 했다")
+	}
+}
+
+func TestSaveState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.json")
+	for _, cert := range []string{"", "abc"} {
+		if err := saveState(path, "http://127.0.0.1:1/#key", cert); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(path)
+		var v struct{ URL, Cert string }
+		if err := json.Unmarshal(b, &v); err != nil || v.URL != "http://127.0.0.1:1/#key" || v.Cert != cert {
+			t.Fatalf("%v %s", err, b)
+		}
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+			t.Fatalf("다른 사용자가 읽을 수 있다: %v", info.Mode())
+		}
 	}
 }

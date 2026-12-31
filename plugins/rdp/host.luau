@@ -4,10 +4,13 @@
 local address = require("./lib/address")
 type Pc = address.Pc
 
-type Relay = { child: Child?, url: string?, waiting: { (any) -> () }, timeout: any }
+type State = { url: string, cert: string }
 
 local START_TIMEOUT_MS = 8000
--- 페이지가 1분마다 살아 있음을 알린다. 블록이 닫히면 이 시간 뒤에 중계가 스스로 끝난다.
+local PROBE_TIMEOUT_MS = 2000
+-- 중계는 플러그인보다 오래 산다. Tern 은 아무 플러그인이나 바뀌면 모두 다시 불러오므로, unload 에서
+-- 끝내면 열린 접속이 끊긴다. 대신 페이지가 1분마다 살아 있음을 알리고, 블록이 닫히면 이 시간 뒤에
+-- 중계가 스스로 끝난다. 다시 불러온 뒤에는 중계가 적어 둔 파일로 찾아 이어 쓴다.
 local IDLE = "10m"
 
 local HOME = tern.getenv("HOME") or ""
@@ -17,7 +20,8 @@ local BINARIES = {
 	"/usr/local/bin/rdp-relay",
 }
 
-local relays: { [string]: Relay } = {}
+-- 띄우거나 찾는 중인 주소. 답을 기다리는 요청을 모은다.
+local opening: { [string]: { (any) -> () } } = {}
 
 local function binary(): string?
 	local override = tern.getenv("TERN_RDP_RELAY")
@@ -61,92 +65,133 @@ local function address_for(pc: Pc, url: string): string
 	return if pc.user then (url:gsub("/#", "/?user=" .. percent(pc.user):gsub("%%", "%%%%") .. "#", 1)) else url
 end
 
-local function settle(relay: Relay, answer: any)
-	if relay.timeout then
-		relay.timeout:cancel()
-		relay.timeout = nil
-	end
-	local waiting = relay.waiting
-	relay.waiting = {}
-	for _, reply in waiting do
-		reply(answer)
-	end
+local function state_path(target: string): string
+	return tern.plugin.data .. "/relay-" .. target:gsub("[^%w%.%-]", "_") .. ".json"
 end
 
-local function stop(target: string)
-	local relay = relays[target]
-	relays[target] = nil
-	if relay and relay.child then
-		relay.child:kill()
+local function read_state(target: string): State?
+	local ok, text = pcall(tern.fs.read, state_path(target), 4096)
+	if not ok then
+		return nil
 	end
+	local parsed, state = pcall(tern.json.decode, text)
+	if parsed and type(state) == "table" and type(state.url) == "string" and type(state.cert) == "string" then
+		return state
+	end
+	return nil
 end
 
-local function open(pc: Pc, reply: (any) -> ())
-	local function answer(result: any)
-		reply(if result.url then { url = address_for(pc, result.url) } else result)
-	end
-	local running = relays[pc.address]
-	if running then
-		if running.url then
-			answer({ url = running.url })
-		else
-			table.insert(running.waiting, answer)
-		end
+-- 떠 있는 중계에 열쇠와 함께 묻는다. 다른 프로그램이 같은 포트를 쓰고 있으면 열쇠가 맞지 않는다.
+local function ask(state: State, method: string, path: string, done: (boolean) -> ())
+	local origin, key = state.url:match("^(http://127%.0%.0%.1:%d+)/#(%x+)$")
+	if not origin or not key then
+		done(false)
 		return
 	end
+	tern.fetch(origin .. path, {
+		method = method,
+		headers = { Origin = origin, ["X-Relay-Key"] = key },
+		timeout_ms = PROBE_TIMEOUT_MS,
+	}, function(result)
+		done(result.status == 204)
+	end)
+end
+
+-- 사용자가 확인한 인증서를 옮겨 적는다. 다음 중계부터는 다르면 막는다.
+local function keep_certificate(target: string, state: State)
+	local certs = certificates()
+	if state.cert ~= "" and not certs[target] then
+		certs[target] = state.cert
+		tern.kv.set("certs", certs)
+	end
+end
+
+local function spawn(target: string, done: (any) -> ())
 	local bin = binary()
 	if not bin then
-		reply({ error = "중계 프로그램(rdp-relay)이 없습니다. relay/rdp/install.sh 로 설치하세요" })
+		done({ error = "중계 프로그램(rdp-relay)이 없습니다. relay/rdp/install.sh 로 설치하세요" })
 		return
 	end
-
-	local relay: Relay = { child = nil, url = nil, waiting = { answer }, timeout = nil }
-	relays[pc.address] = relay
-	local argv = { bin, "--target", pc.address, "--exit-with-stdin", "--idle", IDLE }
-	local pin = certificates()[pc.address]
+	tern.fs.mkdir(tern.plugin.data)
+	local argv = { bin, "--target", target, "--idle", IDLE, "--state", state_path(target) }
+	local pin = certificates()[target]
 	if pin then
 		table.insert(argv, "--pin")
 		table.insert(argv, pin)
+	end
+	local timeout: any = nil
+	local function finish(answer: any)
+		if timeout then
+			timeout:cancel()
+			timeout = nil
+			done(answer)
+		end
 	end
 	-- pcall 을 거치면 옵션의 타입을 추론하지 못해 따로 적는다.
 	local options: SpawnOptions = {
 		stdout = function(line: string)
 			local parsed, info = pcall(tern.json.decode, line)
-			if not parsed or type(info) ~= "table" then
-				return
-			end
-			if type(info.url) == "string" then
-				relay.url = info.url
-				settle(relay, { url = info.url })
-			elseif type(info.cert) == "string" and relays[pc.address] == relay then
-				-- 처음 본 인증서를 기억한다. 다음 중계부터는 다르면 막는다.
-				local certs = certificates()
-				if not certs[pc.address] then
-					certs[pc.address] = info.cert
-					tern.kv.set("certs", certs)
-				end
+			if parsed and type(info) == "table" and type(info.url) == "string" then
+				finish({ url = info.url })
 			end
 		end,
 		exit = function(result: any)
-			relay.child = nil
-			if relays[pc.address] == relay then
-				relays[pc.address] = nil
-			end
-			settle(relay, { error = "중계 프로그램이 끝났습니다 (" .. tostring(result.status) .. ") " .. result.stderr })
+			finish({ error = "중계 프로그램이 끝났습니다 (" .. tostring(result.status) .. ") " .. result.stderr })
 		end,
 	}
 	local ok, child = pcall(tern.process.spawn, argv, options)
 	if not ok then
-		relays[pc.address] = nil
-		settle(relay, { error = tostring(child) })
+		done({ error = tostring(child) })
 		return
 	end
-	relay.child = child
-	relay.timeout = tern.timer(START_TIMEOUT_MS, function()
-		relay.timeout = nil
-		stop(pc.address)
-		settle(relay, { error = "중계 프로그램이 응답하지 않습니다" })
+	timeout = tern.timer(START_TIMEOUT_MS, function()
+		child:kill()
+		finish({ error = "중계 프로그램이 응답하지 않습니다" })
 	end)
+end
+
+local function open(pc: Pc, reply: (any) -> ())
+	local target = pc.address
+	local function answer(result: any)
+		reply(if result.url then { url = address_for(pc, result.url) } else result)
+	end
+	if opening[target] then
+		table.insert(opening[target], answer)
+		return
+	end
+	opening[target] = { answer }
+	local function done(result: any)
+		local waiting = opening[target]
+		opening[target] = nil
+		for _, each in waiting do
+			each(result)
+		end
+	end
+	local state = read_state(target)
+	if not state then
+		spawn(target, done)
+		return
+	end
+	keep_certificate(target, state)
+	ask(state, "GET", "/alive", function(alive)
+		if alive then
+			done({ url = state.url })
+		else
+			spawn(target, done)
+		end
+	end)
+end
+
+-- 떠 있는 중계를 끝내고 적어 둔 것을 지운다.
+local function forget(target: string)
+	local state = read_state(target)
+	if state then
+		ask(state, "POST", "/quit", function() end)
+		tern.fs.remove(state_path(target))
+	end
+	local certs = certificates()
+	certs[target] = nil
+	tern.kv.set("certs", certs)
 end
 
 tern.on("message", function(ev: HostMessage): any
@@ -179,10 +224,7 @@ tern.on("message", function(ev: HostMessage): any
 		end
 		tern.kv.set("pcs", rest)
 		if not shared then
-			local certs = certificates()
-			certs[gone.address] = nil
-			tern.kv.set("certs", certs)
-			stop(gone.address)
+			forget(gone.address)
 		end
 		return { ok = true }
 	elseif data.op == "open" then
@@ -196,10 +238,4 @@ tern.on("message", function(ev: HostMessage): any
 		return nil
 	end
 	return { error = "알 수 없는 요청" }
-end)
-
-tern.on("unload", function()
-	for target in table.clone(relays) do
-		stop(target)
-	end
 end)

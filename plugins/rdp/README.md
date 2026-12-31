@@ -31,4 +31,8 @@ Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' | ForEach-Object { $_.GetCertH
 
 ## 구조
 
-`window.luau` 가 PC 를 고르게 하고, Mac 의 `host.luau` 가 `rdp-relay` 를 띄워 주소를 돌려준다. 중계는 `127.0.0.1` 에서만 받고, 페이지가 10분 동안 없으면 스스로 끝난다. 다른 위치의 중계는 `TERN_RDP_RELAY` 로 지정한다.
+`window.luau` 가 PC 를 고르게 하고, Mac 의 `host.luau` 가 `rdp-relay` 를 띄워 주소를 돌려준다. 중계는 `127.0.0.1` 에서만 받고, 페이지가 10분 동안 없으면 스스로 끝난다.
+
+Tern 은 아무 플러그인이나 바뀌면 모두 다시 불러온다. 그때 열린 접속이 끊기지 않게 `unload` 에서 중계를 끝내지 않는다. 중계가 플러그인 데이터 폴더의 `relay-<주소>.json`(본인만 읽기)에 적어 둔 주소로 다시 찾아 이어 쓴다. 플러그인을 끄거나 지워도 열린 블록은 이어지고, 블록을 닫고 10분이 지나야 중계가 끝난다. 바로 끝내려면 PC 를 지운다.
+
+다른 위치의 중계는 `TERN_RDP_RELAY` 로 지정한다.
