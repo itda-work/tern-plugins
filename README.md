@@ -6,6 +6,7 @@
 |---|---|
 | [itda-docs](plugins/itda-docs/README.md) | 마크다운 파일을 itda-docs 뷰어로 연다(Mac·iPad) |
 | [rdp](plugins/rdp/README.md) | Windows PC 를 원격 데스크톱(RDP)으로 블록에서 연다 (시제품) |
+| [plugin-sync](plugins/plugin-sync/README.md) | Mac 에 설치한 플러그인을 iPad 로 자동으로 가져온다 |
 | [dictation](plugins/dictation/README.md) | 대화상자에서 받아쓴 글을 클립보드에 복사한다(iPad) |
 
 ## 설치

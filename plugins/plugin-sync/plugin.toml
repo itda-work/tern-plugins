@@ -1,0 +1,8 @@
+schema = 1
+id = "plugin-sync"
+name = "Plugin Sync"
+version = "0.1.0"
+description = "Mac 에 설치한 플러그인을 iPad 의 Tern 으로 자동으로 가져옵니다."
+icon = "refresh"
+host = "host.luau"
+window = "window.luau"

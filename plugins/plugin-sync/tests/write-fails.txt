@@ -1,0 +1,51 @@
+# 쓰지 못하면 이유를 알리고, 명령을 쓸 때까지 되풀이하지 않는다.
+size 1280 800
+ready
+run "D=$(find $HOME/ -type d -path '*data/plugin-sync' | head -1); sh $PWD/tests/fixtures/stage.sh $D; T=$D/target"
+run "chmod -R a-w $T"
+palette "플러그인 지금 가져오기"
+key enter
+run "sleep 1"
+wait 500
+picker enter
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+shot failed
+run "chmod -R u+w $T"
+wait 61000
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "grep -c old \"$T/Alpha copy/window.luau\" | sed s/^/kept:/"
+expect "kept:1"
+palette "플러그인 지금 가져오기"
+key enter
+run "sleep 1"
+wait 500
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "grep -c new \"$T/Alpha copy/window.luau\" | sed s/^/retried:/"
+expect "retried:1"
