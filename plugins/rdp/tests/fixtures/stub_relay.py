@@ -48,8 +48,8 @@ LOG = STATE + ".log"
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 origin = f"http://127.0.0.1:{server.server_port}"
 threading.Thread(target=server.serve_forever, daemon=True).start()
-# 시험이 터미널에서 기다리기 시작한 뒤에 블록이 열리게 한다.
-time.sleep(1.5)
+# 시험이 터미널에서 기다리기 시작한 뒤에 블록이 열리게 한다. slow-pc 는 그사이 다시 불러올 틈을 준다.
+time.sleep(4 if "slow-pc" in " ".join(sys.argv) else 1.5)
 state = {"url": f"{origin}/#{KEY}", "cert": ""}
 with open(STATE, "w") as f:
     json.dump(state, f)

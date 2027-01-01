@@ -9,6 +9,28 @@ local function problem(cx: WindowCx, title: string, answer: any, err: any)
 	cx:toast("error", title, tostring(why))
 end
 
+-- Tern 이 호스트 쪽을 다시 불러오면 기다리던 답이 오류도 없이 사라진다. 짧게 끊어 다시 묻는다.
+-- 여러 번 받아도 결과가 같은 요청에만 쓴다.
+local ASK_TIMEOUT_MS = 3000
+local ASK_TRIES = 5
+
+type Answered = (any, any, WindowCx) -> ()
+local function request(cx: WindowCx, host: number, data: any, done: Answered)
+	local function try(try_cx: WindowCx, left: number)
+		try_cx.hosts:send(host, data, { timeout_ms = ASK_TIMEOUT_MS }):next(function(answer: any, err: any, next_cx: WindowCx?)
+			if not next_cx then
+				return
+			end
+			if err and left > 1 then
+				try(next_cx, left - 1)
+			else
+				done(answer, err, next_cx)
+			end
+		end)
+	end
+	try(cx, ASK_TRIES)
+end
+
 -- 비밀번호는 이 기기의 키체인에만 둔다. PC 마다 {user, password} 하나다.
 local function secret_name(id: string): string
 	return "login-" .. tern.sha256(id):sub(1, 40)
@@ -104,20 +126,14 @@ local function open_page(cx: WindowCx, host: number, id: string, url: string, ti
 			finish(next_cx)
 			return
 		end
-		next_cx.hosts:send(host, { op = "login", id = id, ticket = ticket, login = login })
-			:next(function(_: any, _err: any, last: WindowCx?)
-				if last then
-					finish(last)
-				end
-			end)
+		request(next_cx, host, { op = "login", id = id, ticket = ticket, login = login }, function(_, _, last)
+			finish(last)
+		end)
 	end)
 end
 
 local function connect(cx: WindowCx, host: number, id: string)
-	cx.hosts:send(host, { op = "open", id = id }, { timeout_ms = 12000 }):next(function(answer: any, err: any, next_cx: WindowCx?)
-		if not next_cx then
-			return
-		end
+	request(cx, host, { op = "open", id = id }, function(answer, err, next_cx)
 		if type(answer) == "table" and type(answer.url) == "string" then
 			-- 이미 열려 있으면 그 블록으로 간다.
 			if not focus_open(next_cx, answer.url) then
@@ -135,10 +151,7 @@ local function add(cx: WindowCx, host: number)
 			if not next_cx or not text or text:match("^%s*$") then
 				return
 			end
-			next_cx.hosts:send(host, { op = "add", text = text }):next(function(answer: any, err: any, last: WindowCx?)
-				if not last then
-					return
-				end
+			request(next_cx, host, { op = "add", text = text }, function(answer, err, last)
 				if type(answer) == "table" and type(answer.id) == "string" then
 					connect(last, host, answer.id)
 				else
@@ -151,10 +164,7 @@ end
 -- 저장한 PC 목록을 읽어 넘긴다.
 local function with_pcs(cx: WindowCx, run: (WindowCx, number, { any }) -> ())
 	local host = cx.hosts:current().id
-	cx.hosts:send(host, { op = "list" }):next(function(answer: any, err: any, next_cx: WindowCx?)
-		if not next_cx then
-			return
-		end
+	request(cx, host, { op = "list" }, function(answer, err, next_cx)
 		if type(answer) ~= "table" or type(answer.pcs) ~= "table" then
 			problem(next_cx, "PC 목록을 읽지 못했습니다", answer, err)
 			return
@@ -210,10 +220,7 @@ tern.command({
 					if not item or not next_cx then
 						return
 					end
-					next_cx.hosts:send(host, { op = "remove", id = item.id }):next(function(answer: any, err: any, last: WindowCx?)
-						if not last then
-							return
-						end
+					request(next_cx, host, { op = "remove", id = item.id }, function(answer, err, last)
 						if type(answer) ~= "table" or not answer.ok then
 							problem(last, "지우지 못했습니다", answer, err)
 							return

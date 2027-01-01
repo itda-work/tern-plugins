@@ -17,9 +17,11 @@ for id in "$@"; do
 done >"$out/list"
 export root out
 if xargs -0 -n1 -P "${JOBS:-4}" sh -c '
-	id=${1%%/*} name=${1#*/} dir=$root/plugins/${1%%/*}
-	mkdir -p "$out/$id"
-	cd "$dir"
+	id=${1%%/*} name=${1#*/}
+	# 시나리오마다 복사본에서 돌린다. 파일을 바꿔도 저장소와 다른 시나리오에 번지지 않는다.
+	mkdir -p "$out/$id" "$out/src/$1"
+	cp -R "$root/plugins/$id" "$out/src/$1/"
+	cd "$out/src/$1/$id"
 	# tests/env.sh 가 있으면 시험용 환경 변수를 읽는다.
 	[ ! -f tests/env.sh ] || . ./tests/env.sh
 	if tern plugin test . "tests/$name.txt" --out "$out/$id" >"$out/$id/$name.log" 2>&1; then
