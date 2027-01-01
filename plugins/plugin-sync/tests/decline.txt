@@ -1,0 +1,34 @@
+# 거절하면 아무것도 쓰지 않고 다시 묻지 않는다.
+size 1280 800
+ready
+run "D=$(find $HOME/ -type d -path '*data/plugin-sync' | head -1); sh $PWD/tests/fixtures/stage.sh $D; T=$D/target"
+palette "플러그인 지금 가져오기"
+key enter
+run "sleep 1"
+wait 500
+picker down
+picker enter
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+wait 61000
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "grep -c old \"$T/Alpha copy/window.luau\" | sed s/^/kept:/; ls $T | wc -l | tr -d ' ' | sed s/^/count:/"
+expect "kept:1"
+expect "count:2"

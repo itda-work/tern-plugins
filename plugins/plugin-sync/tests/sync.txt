@@ -1,0 +1,54 @@
+# 허락하면 달라진 것만 가져오고, 그 뒤로는 묻지 않고 따라간다. iPad 에만 있는 것은 그대로 둔다.
+size 1280 800
+ready
+run "D=$(find $HOME/ -type d -path '*data/plugin-sync' | head -1); sh $PWD/tests/fixtures/stage.sh $D; T=$D/target"
+palette "플러그인 지금 가져오기"
+key enter
+run "sleep 1"
+wait 500
+shot ask
+picker enter
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "cd $T; grep -l new 'Alpha copy/window.luau' && cmp 'Alpha copy/lib/bytes.bin' $D/source/alpha/lib/bytes.bin && grep -l linked gamma/window.luau && grep -l mine mine/window.luau && printf 'sync%s\\n' ed-ok; ls"
+expect "synced-ok"
+run "[ ! -e hostonly ] && [ ! -e alpha ] && [ ! -e 'Alpha copy/tests' ] && printf 'extra%s\\n' s-none"
+expect "extras-none"
+# Mac 에서 고치면 다음 차례에 저절로 가져온다.
+run "clear; echo \"return 'newer'\" > $D/source/alpha/window.luau"
+wait 61000
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "grep -c newer 'Alpha copy/window.luau' | sed s/^/auto:/"
+expect "auto:1"
+# 식별값이 다른 Mac 에서는 받지 않는다.
+run "clear; sed -i '' 's/\"id\": \"[^\"]*\"/\"id\": \"00000000-0000-0000-0000-000000000000\"/' $D/kv.json; grep -c 00000000-0000 $D/kv.json; echo \"return 'evil'\" > $D/source/alpha/window.luau"
+wait 61000
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "sleep 0.7"
+wait 300
+run "grep -c evil 'Alpha copy/window.luau' | sed s/^/evil:/"
+expect "evil:0"
