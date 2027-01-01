@@ -1,0 +1,49 @@
+# 여는 도중에 호스트 쪽을 다시 불러와도 블록이 열리고 중계는 하나만 뜬다.
+size 1280 800
+ready
+# 플러그인의 답은 실제 시간에 오고 wait 에서 처리된다. 그래서 실제로 기다리기(sleep, tick)와 wait 를 번갈아 쓴다.
+# 시험 도구는 시작한 지 몇 초 안에 호스트 쪽을 다시 불러온다. 그때 사라진 답은 창이 3초 뒤 다시 묻는다.
+# 블록이 뜨면 포커스를 가져가 다음 run 이 실패하므로, wait 는 답이 모두 처리되고 남을 만큼 길게 둔다.
+# 입력창은 뜬 직후에 친 글자를 놓치므로 한 번 더 기다린다.
+run "(sleep 1; printf 'ti%s\\n' ck-1) &"
+palette "원격 데스크톱 열기"
+key enter
+expect "tick-1"
+wait 500
+expect-node "#pick"
+wait 500
+type "slow-pc"
+picker enter
+# slow-pc 의 가짜 중계는 4초 뒤에 주소를 알린다. 그 전에 파일의 시각을 바꿔 다시 불러오게 한다.
+run "touch host.luau"
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+click 200 500
+run "sleep 1"
+wait 1500
+expect-node ".kit-web-page"
+click 200 500
+run "ps -axwwo command | grep -c \"[s]tub_relay.py --target slow-pc:3389 .*$HOME/\" | sed s/^/relays:/"
+expect "relays:1"

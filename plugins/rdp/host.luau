@@ -8,6 +8,7 @@ type State = { url: string, cert: string }
 
 local START_TIMEOUT_MS = 8000
 local PROBE_TIMEOUT_MS = 2000
+local ADOPT_EVERY_MS = 200
 -- 블록을 연 뒤 이 시간 안에 로그인하면 비밀번호를 저장할 수 있다.
 local SAVE_TIMEOUT_MS = 600000
 -- 중계는 플러그인보다 오래 산다. Tern 은 아무 플러그인이나 바뀌면 모두 다시 불러오므로, unload 에서
@@ -116,6 +117,24 @@ local function keep_certificate(target: string, state: State)
 	end
 end
 
+-- 띄우는 중에 Tern 이 이 파일을 다시 불러와도 중계는 계속 뜬다. 또 띄우지 않도록 시작한 때를 적어 둔다.
+local function starting(): { [string]: number }
+	local saved: any = tern.kv.get("starting")
+	return if type(saved) == "table" then saved else {}
+end
+
+local function mark_starting(target: string, at: number?)
+	local all = starting()
+	all[target] = at :: any
+	tern.kv.set("starting", all)
+end
+
+local function is_starting(target: string): boolean
+	local at = starting()[target]
+	local age = if at then os.time() - at else -1
+	return age >= 0 and age * 1000 <= START_TIMEOUT_MS
+end
+
 local function spawn(target: string, done: (any) -> ())
 	local bin = binary()
 	if not bin then
@@ -123,6 +142,7 @@ local function spawn(target: string, done: (any) -> ())
 		return
 	end
 	tern.fs.mkdir(tern.plugin.data)
+	mark_starting(target, os.time())
 	local argv = { bin, "--target", target, "--idle", IDLE, "--state", state_path(target) }
 	local pin = certificates()[target]
 	if pin then
@@ -134,6 +154,7 @@ local function spawn(target: string, done: (any) -> ())
 		if timeout then
 			timeout:cancel()
 			timeout = nil
+			mark_starting(target, nil)
 			done(answer)
 		end
 	end
@@ -151,6 +172,7 @@ local function spawn(target: string, done: (any) -> ())
 	}
 	local ok, child = pcall(tern.process.spawn, argv, options)
 	if not ok then
+		mark_starting(target, nil)
 		done({ error = tostring(child) })
 		return
 	end
@@ -182,19 +204,31 @@ local function open(pc: Pc, reply: (any) -> ())
 			each(result)
 		end
 	end
-	local state = read_state(target)
-	if not state then
-		spawn(target, done)
-		return
-	end
-	keep_certificate(target, state)
-	ask(state, "GET", "/alive", function(alive)
-		if alive then
-			done({ url = state.url })
+	local find_or_spawn: () -> ()
+	local function missing()
+		if is_starting(target) then
+			tern.timer(ADOPT_EVERY_MS, find_or_spawn)
 		else
 			spawn(target, done)
 		end
-	end)
+	end
+	function find_or_spawn()
+		local state = read_state(target)
+		if not state then
+			missing()
+			return
+		end
+		keep_certificate(target, state)
+		ask(state, "GET", "/alive", function(alive)
+			if alive then
+				mark_starting(target, nil)
+				done({ url = state.url })
+			else
+				missing()
+			end
+		end)
+	end
+	find_or_spawn()
 end
 
 -- 떠 있는 중계를 끝내고 적어 둔 것을 지운다.
@@ -252,7 +286,8 @@ tern.on("message", function(ev: HostMessage): any
 	elseif data.op == "remove" then
 		local gone = find(data.id)
 		if not gone then
-			return { error = "목록에 없는 PC 입니다" }
+			-- 지운 뒤 답이 사라져 다시 물은 것일 수 있다.
+			return { ok = true }
 		end
 		local rest: { Pc } = {}
 		local shared = false
